@@ -137,8 +137,8 @@ In addition, I made a few procedural changes alongside the model switch for our 
   - Velocity effectively unchanged, 63.5 mph
 - **Torque timing** (simple model):
   - 2.1 caveat: peak often landed after max layback (Driveline's lands 8–17 ms before)
-  - Nov 14 game delivery: before max layback on 13 of 16 throws (median ~17 ms before, the early edge of Driveline's 8–17 ms); training: 8 of 16 (median 8 ms after)
-    - It's worth investigating whether this timing reflects a real difference between deliveries, small-sample noise (13 of 16 vs 8 of 16 isn't statistically significant), or a data quality problem (the game delivery's max layback timing is itself uncertain). October (training delivery) also peaked median 8 ms after max layback.
+  - Nov 14 game delivery: before max layback on 13 of 16 throws (median ~17 ms before, the early edge of Driveline's 8–17 ms); training: no reliable median (see correction below)
+    - *Correction (Dec 2026):* originally "training: 8 of 16 (median 8 ms after)." After a rerun with frame-by-frame camera stabilization, training peaks split into two clusters: 9 throws 12–33 ms before max layback, and 6 throws 71–83 ms after, which come from a post-release wrist-tracking glitch rather than real timing. The median falls in the gap and flips with a single throw, so training timing isn't claimed until 3.1 handles the glitch. The rerun also cut stereo calibration error from 1.23 to 0.44 px and moved the Nov 14 delivery angles by ≤ 1.1° ([session log](https://ryanliam-bio.github.io/baseball_analytics/projects/pitching-session-log/)).
 - **Training vs game:** hand-marked events made a real comparison possible, see [session log](https://ryanliam-bio.github.io/baseball_analytics/projects/pitching-session-log/) for more details
 
 ---
@@ -195,7 +195,7 @@ In addition, I made a few procedural changes alongside the model switch for our 
 - **Capture:** Galaxy S26 Ultra behind the rubber + Galaxy S23 Ultra side-on from the arm side, both slow motion 1080p at 240 fps; Nov 14, 2026; 42 throws, 37 recorded on both phones over 7 clips + T-pose (the S23 missed one clip); 32 analyzed after excluding a 5-throw out-of-focus clip
 - **Pose:** RTMPose-x (Halpe-26: body + feet, no hands) via rtmlib on ONNX Runtime (GPU), with a YOLOX-x person detector run every 10th frame and the crop carried from the previous frame's keypoints otherwise
 (keypoints within ~2 px of running the detector every frame). Legacy MediaPipe Pose (complexity 1, as in 1.0/2.0) kept for one-phone mode; 2.1's two-phone runs used MediaPipe PoseLandmarker (heavy)
-- **Calibration:** 7×5 ChArUco, 107.0 mm squares; reprojection error 0.26 / 0.24 px (S26 / S23), focal length ±0.32% / ±0.42%. Stereo: 1.23 px, baseline 5.72 m, 77° between cameras
+- **Calibration:** 7×5 ChArUco, 107.0 mm squares; reprojection error 0.26 / 0.24 px (S26 / S23), focal length ±0.32% / ±0.42%. Stereo: 1.23 px (0.44 after stabilization), baseline 5.72 m, 77° between cameras
 - **Sync:** clap audio cross-correlation + 8.8 ms fixed bias (geometric sync on the two cleanest clips: 8.6 / 9.0 ms)
 - **Events:** foot plant and release hand-marked on the side view in LosslessCut; peak knee lift detected from the behind view; max layback = peak shoulder external rotation from foot plant to release + 20 ms
 - **Focus check:** median variance of the Laplacian per clip
