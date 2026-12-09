@@ -339,11 +339,11 @@ With only 3 calibration years (90 team-seasons), conclusions carry meaningful un
 
 ### Post-season audit and rebuild (October 2026)
 
-Once the season wrapped I went back through this whole pipeline with fresh eyes, partly to check the result above and partly because a backtest tuned on the same seasons it's scored on doesn't tell you much. A few things turned up, and I rebuilt the model around fixing them.
+Once the season wrapped I went back to review this whole pipeline with fresh eyes, where I found a team assignment bug, a grading approach whiff, and a familiar roadblock quietly spoiling my data.  
 
-**Data.** Baseball Savant's CSV export silently caps at 25,000 rows and returns the newest pitches first, so a weekly pull can lose part of its oldest day. In the 2025 data this projection was built on, 189 of 2,430 games were missing at least one scoring play (about 3% of all runs). The rebuild pulls one day at a time, checks every pull against the cap, and validates every game against the official final score from the MLB Stats API: 12,145 of 12,148 games from 2021–2025 pass. I also found that the offensive adjustment above credited hitters who changed teams to their 2025 club rather than their new one (the arguments of one `coalesce()` call were in the wrong order), so offseason moves were partly missed on the hitting side.
+**Data.** First and foremost, Savant's 25k row export cap cut off about 3% of runs in the 2025 data this projection was built on, the same issue we hit with Bat Speed 2.0. This is now addressed with daily pulls that check against official final scores (we had done a similar check in 2025 but chalked it up to incomplete feeds). I also found that the model's offensive adjustment incorrectly credited hitters who changed teams over the offseason to their 2025 club, rather than their new one. The rebuild resolves this by grouping hitters by their PECOTA team.
 
-**Model.** The rebuilt Stan model splits each game into starter and bullpen phases with an exposure offset (outs recorded), so a starter who goes four innings and one who goes seven are compared on the same clock, and the home team's skipped bottom of the 9th isn't mistaken for weaker hitting. Starter and bullpen effects get regression priors on reliability-shrunk K-BB% and CSW%, and every hierarchical scale is learned rather than fixed. PECOTA comes in as a noisy measurement of each effect (DRC+ and baserunning for offense, DRP/FRAA for fielding, DRA− for starters and relievers) and is combined by precision weighting. Expected wins come from convolving each side's run distributions rather than from simulation noise.
+**Model.** The original model passed raw per-game stats to Stan with no innings count, so a 1-inning opener incorrectly looked better than a 7-inning starter, extra innings inflated bullpen runs, and home offenses were indirectly penalized when the bottom of the 9th was skipped. v2 fixes all three by grading on an outs-recorded exposure offset, scoring regulation innings only (excluding ghost-runner extra innings from the team-strength fit), and splitting starter/bullpen baseline rates. Earlier versions also experimented with pitcher contact quality (xwOBA / xwOBAcon), but testing in the rebuild showed same-season xwOBA gave too much weight to batted ball variance and didn't help next-season prediction, so v2 dropped it and kept volume-regressed K-BB% and CSW% priors. CSW% is planned to be phased out in the 2027 revamp because it doesn't add much on top of K-BB%. Going forward, prior spreads are learned from the data rather than hard-coded, PECOTA is blended by uncertainty rather than fixed weights (small-sample players lean heavily on PECOTA while established vets keep more prior-year rating), and expected wins now come directly from each game's exact run-scoring probabilities instead of averaging random simulations.
 
 **Validation.** Every season from 2022 to 2025 is projected from the previous season's posterior plus that spring's PECOTA, with each season held out in turn:
 
@@ -354,13 +354,67 @@ Once the season wrapped I went back through this whole pipeline with fresh eyes,
 | Regressed prior-year wins | 8.48 | 10.5 |
 | 81 wins | 10.0 | 12.8 |
 
-Against preseason market win totals (2023–2025 only) it's 7.45 vs 7.68, close enough that I'd call it level.
+Against preseason market win totals (2023–2025 only) it's 7.45 vs 7.68, close enough to call it even.
 
-**What did and didn't work.** The most useful lesson was about tuning. With only four seasons, which hyperparameter setting looks best flips from year to year depending on how spread out the standings ended up, so picking the single best one did worse on held-out seasons (8.14) than simply averaging across all of them (7.71). The K-BB% pitcher priors clearly earn their place: leaving them out costs 49.7 in LOO expected log predictive density (SE 10.4). Same-season xwOBA as a pitcher input dominates the within-season fit but adds nothing to next-season projections. wOBA vs DRC+ as the offensive signal made no difference, roster-continuity weighting was slightly worse, and negative binomial for 3- and 4-run plays was no better than Poisson.
+**What did and didn't work.** The biggest takeaway of the audit was a tuning approach change. With only four seasons, which hyperparameter setting looks best flips from year to year depending on how spread out the standings ended up, so picking the single best one did worse on held-out seasons (8.14) than simply averaging across all of them (7.71).
 
-**Intervals.** Done honestly, the original intervals were too narrow (80% intervals covered 66% of held-out outcomes). Inflating the prior variances by a factor chosen on held-out seasons brings that to 79%.
+**Intervals.** Evaluated out-of-sample, the uncalibrated intervals were too narrow (80% intervals covered 66% of held-out outcomes). Inflating the prior variances by a factor chosen on held-out seasons brings that to 79%.
 
-**Where that leaves 2026.** The rebuilt model didn't exist in April, so its 2026 number is a backtest, not a forecast: 7.44 wins MAE, behind the original's 6.71, with most of the gap coming from five teams (SEA, SDP, CHW, MIL, SFG). The original projections above stay as the published record, and the rebuild is what I'll run for 2027.
+**Where that leaves 2026.** The model rebuild was implemented after the season, so its 2026 number is a backtest, not a forecast: 7.44 wins MAE, behind the original's 6.71, with most of the gap coming from five teams (SEA, SDP, CHW, MIL, SFG). The original projections above stay as the published record, and the rebuild forms the foundation for 2027's extension.
+
+---
+
+### Final 2026 team ratings
+
+Fitting the rebuilt model to all 2,429 games from 2026 (regulation innings only) gives a full-season estimate of each team's true strength, expressed in runs per 9 innings above or below a league-average team at a neutral park against an average opponent. Each net rating splits into four additive pieces (offense, starters, bullpen, team defense) and converts to an expected 162-game win pace (`Strength W`) via Pythagenpat.
+
+![2026 Team Strength Posterior](team_strength_2026.png)
+*Posterior distributions of full-season 2026 net team strength (1,000 joint posterior draws), ordered by posterior mean.*
+
+![2026 Team Ratings by Component](team_ratings_components_2026.png)
+*Full-season 2026 team ratings broken into offense, starters, bullpen, and team defense (runs per 9 innings vs. a league-average team at a neutral park; black lines on the net rating show 80% credible intervals).*
+
+**What stood out.** Milwaukee (+0.78 runs/9), LAD (+0.68), and NYY (+0.65) finished on top while Colorado (−0.79), the Athletics (−0.70), and Cincinnati (−0.68) sat at the bottom. In this 2026-only fit, pitching did most of the separating across teams: starters (0.22 r/9 SD) and bullpens (0.19) spread out roughly 3–4× as wide as offense (0.065) and team defense (0.05). That ordering is a feature of this single-season model rather than a claim that offense didn't matter (see below), something we'll address for 2027. Gaps between actual wins and `Strength W` (such as LAA 62 vs. 76, ARI 86 vs. 76, or TBR 98 vs. 88) reflect a mix of sequencing luck, schedule, and mean shrinkage.
+
+**Why the 2026 ratings track run differential less closely.** These ratings correlate with actual run differential at r = 0.90 in 2026, lower than the 0.96–0.975 range seen from 2021 to 2025. Two things combined here: team scoring was unusually bunched in 2026, so the model's separate per-play-type offense effects shrank offense roughly twice as hard as usual (making teams like CHC look muted on offense relative to their run differential). With offense compressed, the pitching inputs (K-BB% and CSW%) carried more of each team's net rating, and for a few clubs (PHI, CLE, ARI) those inputs disagreed sharply with runs allowed. Refitting without them brings the correlation back to 0.96, though closer agreement with single-season runs isn't necessarily proof the inputs were wrong. Letting offense share information across 1-, 2-, 3-, and 4-run plays is on the exploration list for the 2027 model.
+
+<details>
+<summary><strong>Full 30-team 2026 ratings table</strong></summary>
+
+| Rank | Team | Net | Offense | Starters | Bullpen | Team defense | Strength W (80%) | Actual W |
+|---|---|---|---|---|---|---|---|---|
+| 1 | MIL | +0.78 | +0.14 | +0.36 | +0.22 | +0.06 | 95 (90–99) | 103 |
+| 2 | LAD | +0.68 | +0.10 | +0.35 | +0.20 | +0.02 | 93 (89–97) | 100 |
+| 3 | NYY | +0.65 | +0.07 | +0.34 | +0.18 | +0.06 | 92 (88–96) | 93 |
+| 4 | PHI | +0.46 | -0.03 | +0.46 | +0.07 | -0.05 | 89 (85–93) | 88 |
+| 5 | BOS | +0.44 | -0.04 | +0.16 | +0.30 | +0.03 | 89 (85–93) | 87 |
+| 6 | TBR | +0.40 | +0.01 | +0.25 | +0.12 | +0.03 | 88 (84–92) | 98 |
+| 7 | ATL | +0.34 | +0.04 | -0.02 | +0.26 | +0.07 | 87 (83–91) | 94 |
+| 8 | CHC | +0.23 | +0.17 | -0.01 | 0.00 | +0.07 | 85 (81–89) | 89 |
+| 9 | CLE | +0.23 | -0.07 | +0.23 | +0.13 | -0.06 | 85 (81–89) | 85 |
+| 10 | PIT | +0.13 | +0.02 | +0.08 | +0.03 | -0.01 | 83 (79–87) | 82 |
+| 11 | TOR | +0.11 | -0.07 | +0.05 | +0.13 | 0.00 | 83 (79–87) | 79 |
+| 12 | NYM | +0.09 | -0.04 | 0.00 | +0.16 | -0.03 | 83 (79–86) | 74 |
+| 13 | CHW | +0.07 | +0.11 | -0.15 | +0.09 | +0.02 | 82 (78–86) | 84 |
+| 14 | DET | +0.06 | +0.04 | -0.05 | +0.01 | +0.06 | 82 (78–86) | 76 |
+| 15 | SDP | +0.02 | +0.02 | -0.16 | +0.16 | 0.00 | 81 (77–86) | 91 |
+| 16 | SEA | -0.02 | -0.04 | +0.16 | -0.07 | -0.07 | 81 (77–85) | 76 |
+| 17 | MIA | -0.05 | 0.00 | -0.09 | -0.01 | +0.04 | 80 (76–84) | 80 |
+| 18 | BAL | -0.09 | +0.02 | -0.15 | +0.06 | -0.02 | 79 (75–83) | 79 |
+| 19 | TEX | -0.10 | -0.03 | +0.09 | -0.13 | -0.03 | 79 (76–83) | 80 |
+| 20 | HOU | -0.12 | +0.01 | -0.16 | +0.05 | -0.02 | 79 (75–83) | 81 |
+| 21 | MIN | -0.22 | +0.05 | 0.00 | -0.19 | -0.07 | 77 (73–81) | 77 |
+| 22 | WSN | -0.25 | +0.08 | -0.08 | -0.28 | +0.03 | 77 (73–81) | 77 |
+| 23 | LAA | -0.28 | -0.05 | -0.04 | -0.14 | -0.05 | 76 (73–81) | 62 |
+| 24 | STL | -0.30 | +0.02 | -0.09 | -0.24 | +0.01 | 76 (72–80) | 77 |
+| 25 | ARI | -0.32 | +0.02 | -0.26 | -0.08 | +0.01 | 76 (72–80) | 86 |
+| 26 | KCR | -0.52 | -0.08 | -0.16 | -0.31 | +0.03 | 72 (69–77) | 69 |
+| 27 | SFG | -0.54 | -0.07 | -0.16 | -0.31 | -0.01 | 72 (68–76) | 65 |
+| 28 | CIN | -0.68 | -0.03 | -0.30 | -0.30 | -0.05 | 70 (66–74) | 75 |
+| 29 | ATH | -0.70 | -0.07 | -0.20 | -0.31 | -0.12 | 70 (65–74) | 64 |
+| 30 | COL | -0.79 | -0.01 | -0.48 | -0.18 | -0.12 | 68 (64–72) | 58 |
+
+</details>
 
 ---
 
@@ -386,6 +440,7 @@ Against preseason market win totals (2023–2025 only) it's 7.45 vs 7.68, close 
 - **Simulation**: 1,000 season draws × 2,430 games; GS-proportional starter pools pre-sampled as $N_{\text{sim}} \times N_{\text{games}}$ matrix
 - **Calibration**: Grid search over shrinkage ∈ {0.7, 0.8}, attack_weight ∈ {0.1–0.4}, defense_weight ∈ {0.00–0.15}, bullpen_weight ∈ {0.15–0.45}, pitcher_mean_weight ∈ {0.0–0.5}; 200 simulations × 3 years per grid point; pitcher_mean_weight refined via targeted sweep to 0.50
 - **Schedule**: Retrieved via `baseballr::mlb_schedule(season = 2026)`
+- **Final 2026 ratings fit (v2)**: 2,429 regular-season games (NYY–BAL on Sep 27 cancelled), regulation innings only (10th+ ghost-runner innings are excluded from the Stan fit so team strength is estimated on normal 0-on-base scoring, and used separately for the extra-inning tie-breaker multiplier in projections), daily Baseball Savant pulls validated against official MLB Stats API final scores; 4 chains × 1,000 draws, max R-hat = 1.005, 0 divergences; 80% intervals from 1,000 joint posterior draws
 
 ---
 
